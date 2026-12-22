@@ -1,31 +1,6 @@
-MAX_AUTO_REFUND_USD = 100.0
+from src.database import fetch_order, record_refund_decision
 
-MOCK_ORDERS = {
-    "ORD-4821": {
-        "item": "Wireless Headphones",
-        "amount_usd": 89.99,
-        "status": "delayed",
-        "days_since_order": 5,
-    },
-    "ORD-1024": {
-        "item": "Mechanical Keyboard",
-        "amount_usd": 120.00,
-        "status": "delivered",
-        "days_since_order": 20,
-    },
-    "ORD-7730": {
-        "item": "USB-C Hub",
-        "amount_usd": 35.00,
-        "status": "in_transit",
-        "days_since_order": 2,
-    },
-    "ORD-5500": {
-        "item": "27-inch Gaming Monitor",
-        "amount_usd": 450.00,
-        "status": "delayed",
-        "days_since_order": 6,
-    },
-}
+MAX_AUTO_REFUND_USD = 100.0
 
 
 def _evaluate_policy(order: dict) -> tuple[bool, str]:
@@ -53,10 +28,10 @@ def get_order_status(order_id: str) -> dict:
         order_id: The order identifier, for example 'ORD-4821'.
     """
     print(f"  [TOOL CALLED] get_order_status(order_id='{order_id}')")
-    order = MOCK_ORDERS.get(order_id.upper())
+    order = fetch_order(order_id)
     if not order:
         return {"found": False, "error": f"Order {order_id} was not found."}
-    return {"found": True, "order_id": order_id.upper(), **order}
+    return {"found": True, **order}
 
 
 def check_refund_eligibility(order_id: str) -> dict:
@@ -66,7 +41,7 @@ def check_refund_eligibility(order_id: str) -> dict:
         order_id: The order identifier, for example 'ORD-4821'.
     """
     print(f"  [TOOL CALLED] check_refund_eligibility(order_id='{order_id}')")
-    order = MOCK_ORDERS.get(order_id.upper())
+    order = fetch_order(order_id)
     if not order:
         return {"eligible": False, "reason": f"Order {order_id} was not found."}
 
@@ -79,7 +54,7 @@ def check_refund_eligibility(order_id: str) -> dict:
 
 
 def process_refund(order_id: str, reason: str) -> dict:
-    """Process a refund for an eligible order.
+    """Process a refund for an eligible order and write an audit log entry.
 
     Automatically approves refunds up to $100. Refunds over $100 are escalated
     for human manager approval.
@@ -90,30 +65,55 @@ def process_refund(order_id: str, reason: str) -> dict:
     """
     print(f"  [TOOL CALLED] process_refund(order_id='{order_id}', reason='{reason}')")
     normalized_id = order_id.upper()
-    order = MOCK_ORDERS.get(normalized_id)
+    order = fetch_order(normalized_id)
 
     if not order:
-        return {"status": "rejected", "reason": f"Order {order_id} was not found."}
+        rejection_reason = f"Order {order_id} was not found."
+        record_refund_decision(
+            order_id=normalized_id,
+            decision="rejected",
+            reason=rejection_reason,
+        )
+        return {"status": "rejected", "reason": rejection_reason}
 
     # Guardrail 1 & 2: Idempotency + Zero-Trust policy re-check
     eligible, policy_reason = _evaluate_policy(order)
     if not eligible:
+        record_refund_decision(
+            order_id=normalized_id,
+            decision="rejected",
+            amount_usd=order["amount_usd"],
+            reason=policy_reason,
+        )
         return {"status": "rejected", "reason": policy_reason}
 
     # Guardrail 3: Human-in-the-Loop for high-value orders
     if order["amount_usd"] > MAX_AUTO_REFUND_USD:
+        escalation_reason = (
+            f"Refund amount (${order['amount_usd']}) exceeds the "
+            f"${MAX_AUTO_REFUND_USD} auto-approval limit. Escalated to a human manager."
+        )
+        record_refund_decision(
+            order_id=normalized_id,
+            decision="pending_human_approval",
+            amount_usd=order["amount_usd"],
+            reason=escalation_reason,
+        )
         return {
             "status": "pending_human_approval",
             "order_id": normalized_id,
             "amount_usd": order["amount_usd"],
-            "reason": (
-                f"Refund amount (${order['amount_usd']}) exceeds the "
-                f"${MAX_AUTO_REFUND_USD} auto-approval limit. Escalated to a human manager."
-            ),
+            "reason": escalation_reason,
         }
 
-    # Execute refund (updates state so it cannot be refunded twice)
-    order["status"] = "refunded"
+    # Execute refund in PostgreSQL (atomic update + audit log)
+    record_refund_decision(
+        order_id=normalized_id,
+        decision="refunded",
+        amount_usd=order["amount_usd"],
+        reason=reason,
+        mark_as_refunded=True,
+    )
     return {
         "status": "refunded",
         "refund_id": f"REF-{normalized_id}",
