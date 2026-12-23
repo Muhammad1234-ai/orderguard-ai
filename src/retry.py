@@ -1,5 +1,4 @@
 import time
-from google.genai.errors import APIError
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
@@ -11,12 +10,13 @@ def call_with_retry(
     base_delay: float = 2.0,
     **kwargs,
 ):
-    """Execute a Gemini API call with smart backoff for transient errors."""
+    """Execute any LLM API call with smart backoff for transient HTTP errors."""
     for attempt in range(1, max_attempts + 1):
         try:
             return func(*args, **kwargs)
-        except APIError as e:
-            status_code = getattr(e, "code", None)
+        except Exception as e:
+            # Google SDK uses `.code`, OpenAI-compatible SDKs use `.status_code`
+            status_code = getattr(e, "code", None) or getattr(e, "status_code", None)
             if status_code not in RETRYABLE_STATUS_CODES:
                 raise
 
@@ -24,7 +24,6 @@ def call_with_retry(
                 print(f"  [ERROR] Failed after {max_attempts} attempts (HTTP {status_code}).")
                 raise
 
-            # HTTP 429 (rate limit) needs a longer cooldown than a brief 503 glitch
             if status_code == 429:
                 delay = 15.0 * attempt
             else:
