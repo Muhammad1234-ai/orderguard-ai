@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: orderguard_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_docker_password
+      POSTGRES_DB: orderguard_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orderguard_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    container_name: orderguard_api
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Overrides localhost DATABASE_URL from .env to use the internal 'db' container
+      DATABASE_URL: postgresql://postgres:postgres_docker_password@db:5432/orderguard_db
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
