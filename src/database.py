@@ -107,6 +107,14 @@ def record_refund_decision(
                 (order_id.upper(), decision, amount_usd, reason),
             )
 
+def reset_db() -> None:
+    """Clear tables and restore initial sample orders for repeatable evals."""
+    init_db()
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("TRUNCATE TABLE orders, refund_audit_logs RESTART IDENTITY;")
+    seed_orders()
+
 
 if __name__ == "__main__":
     init_db()

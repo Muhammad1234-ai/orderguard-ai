@@ -1,41 +1,37 @@
 import time
-from typing import Callable, TypeVar
-
 from google.genai.errors import APIError
 
-T = TypeVar("T")
-
-# Only retry temporary server/rate-limit errors, never bad code/404 errors
-RETRYABLE_STATUS_CODES = {429, 500, 503, 504}
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
 def call_with_retry(
-    func: Callable[..., T],
+    func,
     *args,
-    max_retries: int = 3,
+    max_attempts: int = 4,
     base_delay: float = 2.0,
     **kwargs,
-) -> T:
-    """Run an API function with exponential backoff on transient failures."""
-    for attempt in range(1, max_retries + 1):
+):
+    """Execute a Gemini API call with smart backoff for transient errors."""
+    for attempt in range(1, max_attempts + 1):
         try:
             return func(*args, **kwargs)
-        except (APIError, ConnectionError, TimeoutError) as exc:
-            if isinstance(exc, APIError):
-                status_code = getattr(exc, "code", None)
-                if status_code not in RETRYABLE_STATUS_CODES:
-                    raise
-                error_label = f"HTTP {status_code}"
-            else:
-                error_label = type(exc).__name__
-
-            if attempt == max_retries:
-                print(f"  [ERROR] Failed after {max_retries} attempts ({error_label}).")
+        except APIError as e:
+            status_code = getattr(e, "code", None)
+            if status_code not in RETRYABLE_STATUS_CODES:
                 raise
 
-            wait_seconds = base_delay * (2 ** (attempt - 1))
+            if attempt == max_attempts:
+                print(f"  [ERROR] Failed after {max_attempts} attempts (HTTP {status_code}).")
+                raise
+
+            # HTTP 429 (rate limit) needs a longer cooldown than a brief 503 glitch
+            if status_code == 429:
+                delay = 15.0 * attempt
+            else:
+                delay = base_delay * (2 ** (attempt - 1))
+
             print(
-                f"  [RETRY] Temporary error ({error_label}). "
-                f"Attempt {attempt}/{max_retries} failed. Retrying in {wait_seconds:.1f}s..."
+                f"  [RETRY] Temporary error (HTTP {status_code}). "
+                f"Attempt {attempt}/{max_attempts} failed. Retrying in {delay:.1f}s..."
             )
-            time.sleep(wait_seconds)
+            time.sleep(delay)
