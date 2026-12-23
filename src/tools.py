@@ -1,4 +1,5 @@
 from src.database import fetch_order, record_refund_decision
+from src.rag import PolicyRetriever
 
 MAX_AUTO_REFUND_USD = 100.0
 
@@ -120,4 +121,29 @@ def process_refund(order_id: str, reason: str) -> dict:
         "order_id": normalized_id,
         "amount_usd": order["amount_usd"],
         "reason": reason,
+    }
+
+
+_policy_retriever: PolicyRetriever | None = None
+
+
+def search_company_policy(query: str) -> dict:
+    """Search the company's official customer policy document.
+
+    Use this tool for questions about opened boxes, hygiene rules, damaged items,
+    warranty coverage, refund timelines, international shipping costs, or non-returnable items.
+
+    Args:
+        query: A clear search query describing the customer's policy question.
+    """
+    global _policy_retriever
+    print(f"  [TOOL CALLED] search_company_policy(query='{query}')")
+
+    if _policy_retriever is None:
+        _policy_retriever = PolicyRetriever()
+
+    matches = _policy_retriever.search(query, top_k=2)
+    return {
+        "query": query,
+        "matched_sections": [m["content"] for m in matches],
     }

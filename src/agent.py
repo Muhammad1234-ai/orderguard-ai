@@ -3,7 +3,7 @@ from google import genai
 from google.genai import types
 
 from src.retry import call_with_retry
-from src.tools import check_refund_eligibility, get_order_status, process_refund
+from src.tools import check_refund_eligibility, get_order_status, process_refund, search_company_policy
 
 load_dotenv()
 client = genai.Client()
@@ -27,7 +27,7 @@ class OrderGuardAgent:
             model=model,
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTION,
-                tools=[get_order_status, check_refund_eligibility, process_refund],
+                tools=[get_order_status, check_refund_eligibility, process_refund, search_company_policy],
                 temperature=0.0,
             ),
         )
@@ -43,9 +43,9 @@ if __name__ == "__main__":
 
     # Multi-turn conversation: notice Turn 2 does NOT mention the order ID!
     conversation = [
-        "Hi, can you check the status of my order #ORD-4821?",
-        "Okay, since it is delayed, please go ahead and refund it now.",
-        "Also, what about my monitor #ORD-5500? Refund that one too.",
+        "Hi there!",
+        "If I already opened the box of my headphones, can I still return them? Is there any fee?",
+        "Can you check my monitor #ORD-5500? Also, if it arrives with a cracked screen, what proof do I need to get a full refund?",
     ]
 
     for turn, msg in enumerate(conversation, start=1):
