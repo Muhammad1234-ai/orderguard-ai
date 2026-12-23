@@ -115,6 +115,42 @@ def reset_db() -> None:
             cur.execute("TRUNCATE TABLE orders, refund_audit_logs RESTART IDENTITY;")
     seed_orders()
 
+def fetch_all_orders() -> list[dict]:
+    """Return all orders sorted by order_id."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT order_id, item, amount_usd, status, days_since_order
+                FROM orders
+                ORDER BY order_id;
+                """
+            )
+            rows = cur.fetchall()
+            for row in rows:
+                row["amount_usd"] = float(row["amount_usd"])
+            return rows
+
+
+def fetch_audit_logs(limit: int = 20) -> list[dict]:
+    """Return the most recent refund audit log entries."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, order_id, decision, amount_usd, reason, created_at
+                FROM refund_audit_logs
+                ORDER BY id DESC
+                LIMIT %s;
+                """,
+                (limit,),
+            )
+            rows = cur.fetchall()
+            for row in rows:
+                if row["amount_usd"] is not None:
+                    row["amount_usd"] = float(row["amount_usd"])
+            return rows
+
 
 if __name__ == "__main__":
     init_db()
